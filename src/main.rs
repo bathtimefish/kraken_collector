@@ -1,6 +1,7 @@
 #[macro_use]
 extern crate log;
 use anyhow::Result;
+mod broker_client;
 mod collectors;
 mod config;
 mod service;

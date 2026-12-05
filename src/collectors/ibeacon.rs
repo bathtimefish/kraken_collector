@@ -1,6 +1,6 @@
-use super::grpc;
 use super::Collector;
 use super::CollectorFactory;
+use crate::broker_client;
 use crate::config::CollectorCfg;
 use btleplug::api::{Central, CentralEvent, Manager as _, Peripheral, ScanFilter};
 use btleplug::platform::Manager;
@@ -209,7 +209,7 @@ async fn process_ibeacon_data(
             local_name, address, uuid, major, minor, rssi
         );
         debug!("JSON: {}", serde_json::to_string_pretty(&json)?);
-        let sent = grpc::send(
+        let sent = broker_client::send(
             grpc_config,
             "ibeacon",
             "application/json",

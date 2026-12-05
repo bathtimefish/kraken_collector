@@ -1,3 +1,10 @@
+//! The connection to the broker: every collector sends what it collects here.
+//!
+//! Each collector turns what arrives from its source into a `KrakenRequest`
+//! and calls [`send`]; the broker's answer comes back as the response. This is
+//! the collector's own outgoing side, not an input, which is why it lives
+//! beside `collectors/` rather than among them.
+
 use http::Uri;
 use kraken::kraken_service_client::KrakenServiceClient;
 use kraken::{KrakenRequest, KrakenResponse};

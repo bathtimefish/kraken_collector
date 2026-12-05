@@ -1,6 +1,6 @@
-use super::grpc;
 use super::Collector;
 use super::CollectorFactory;
+use crate::broker_client;
 use crate::config::CollectorCfg;
 use rumqttd::{Broker, Config, Notification};
 
@@ -89,7 +89,7 @@ impl Collector for Mqtt {
                     Notification::Forward(forward) => {
                         debug!("Forward: {:?}", forward);
                         let message = String::from_utf8_lossy(&forward.publish.payload);
-                        let sent = grpc::send(
+                        let sent = broker_client::send(
                             &self.config.grpc,
                             "mqtt",
                             "application/json",

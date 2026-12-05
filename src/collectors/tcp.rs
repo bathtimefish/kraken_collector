@@ -1,6 +1,6 @@
-use super::grpc;
 use super::Collector;
 use super::CollectorFactory;
+use crate::broker_client;
 use crate::config::CollectorCfg;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -75,7 +75,7 @@ impl Collector for Tcp {
                                         peer_addr: peer_addr_str.clone(),
                                     };
                                     let meta_json = json!(metadata);
-                                    match grpc::send(
+                                    match broker_client::send(
                                         &grpc_config,
                                         "tcp",
                                         "application/octet-stream",

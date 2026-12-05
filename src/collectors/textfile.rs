@@ -1,6 +1,6 @@
-use super::grpc;
 use super::Collector;
 use super::CollectorFactory;
+use crate::broker_client;
 use crate::config::{CollectorCfg, GrpcCfg};
 use anyhow::{anyhow, bail, Context, Result};
 use notify::{EventKind, RecursiveMode};
@@ -100,7 +100,7 @@ fn send_to_broker(
             .expect("Failed to create Tokio runtime");
 
         rt.block_on(async {
-            match grpc::send(
+            match broker_client::send(
                 &grpc_config,
                 &collector_name,
                 &content_type,
