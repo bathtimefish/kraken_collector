@@ -34,6 +34,7 @@ I hope Kraken can deliver its benefits to areas where IoT has yet to reach.
 - Email (SMTP Server)
 - BraveJIG (IoT Edge Router) - Paid Support
 - TCP Server
+- gRPC Server
 
 If your work requires other protocols, you can extend Kraken Collector by developing a new [collector](https://github.com/bathtimefish/kraken_collector/tree/main/src/collectors).
 
@@ -154,6 +155,8 @@ The functionality of the collector is configured through environment variables. 
 - `KRKNC_TCP_HOST`
 - `KRKNC_TCP_PORT`
 - `KRKNC_TCP_BUFFER_SIZE`
+- `KRKNC_GRPC_HOST`
+- `KRKNC_GRPC_PORT`
 
 ## for Broker
 ### KRKNC_BROKER_HOST
@@ -408,4 +411,34 @@ KRKNC_TCP_BUFFER_SIZE=4096
 ```bash
 echo "sensor data" | nc 127.0.0.1 9000
 printf '\x00\x01\x02\x03\xFF' | nc 127.0.0.1 9000
+```
+
+## gRPC Server
+The gRPC collector receives data over gRPC and forwards it to the broker. This feature is enabled by setting `KRKNC_GRPC_HOST`.
+
+The collector serves the same `kraken.KrakenService` (`proto/kraken.proto`) as the broker. A sender calls `ProcessKrakenRequest` on the collector exactly as it would on a broker: the request is forwarded to the broker unchanged, and the broker's response is returned to the sender. A program that already sends to a broker can therefore be pointed at the collector without modification.
+
+Unlike the other collectors, the sender sets `collector_name`, `content_type` and `metadata` itself. Brokers route on `collector_name`, so it is forwarded as given; if it is empty, `grpc` is used.
+
+If the broker returns an error, the same status code and message are returned to the sender. If the broker cannot be reached, the sender receives `UNAVAILABLE`.
+
+**Note:** The server uses plaintext gRPC without authentication, like the other network collectors. Listen on `127.0.0.1` or protect the port when the network is not trusted. Messages are limited to 4 MiB (the gRPC default). Do not point `KRKNC_BROKER_HOST` at the collector's own gRPC port.
+
+### KRKNC_GRPC_HOST
+Specify the host address for the gRPC server to listen on. Setting this variable enables the gRPC collector.
+```bash
+KRKNC_GRPC_HOST=0.0.0.0
+```
+
+### KRKNC_GRPC_PORT
+Set the port number for the gRPC server (default: 50052).
+```bash
+KRKNC_GRPC_PORT=50052
+```
+
+**Example usage with [grpcurl](https://github.com/fullstorydev/grpcurl):** (`payload` is base64 in grpcurl's JSON)
+```bash
+grpcurl -plaintext -import-path proto -proto kraken.proto \
+  -d '{"collector_name":"my-sensor","content_type":"application/json","metadata":"{}","payload":"eyJ0ZW1wIjoyNS42fQ=="}' \
+  127.0.0.1:50052 kraken.KrakenService/ProcessKrakenRequest
 ```

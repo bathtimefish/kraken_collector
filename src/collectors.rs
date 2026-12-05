@@ -14,6 +14,7 @@ pub mod camera;
 #[cfg(feature = "direct4b")]
 pub mod direct4b;
 pub mod email;
+pub mod grpc;
 pub mod ibeacon;
 pub mod mqtt;
 pub mod serial;

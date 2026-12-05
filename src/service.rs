@@ -1,8 +1,8 @@
 use crate::{
     collectors::{
-        camera::CameraFactory, email::EmailFactory, ibeacon::IbeaconFactory, mqtt::MqttFactory,
-        serial::SerialFactory, tcp::TcpFactory, textfile::TextfileFactory, webhook::WebhookFactory,
-        websocket::WebsocketFactory, CollectorFactory,
+        camera::CameraFactory, email::EmailFactory, grpc::GrpcFactory, ibeacon::IbeaconFactory,
+        mqtt::MqttFactory, serial::SerialFactory, tcp::TcpFactory, textfile::TextfileFactory,
+        webhook::WebhookFactory, websocket::WebsocketFactory, CollectorFactory,
     },
     config::CollectorCfg,
 };
@@ -27,6 +27,7 @@ pub async fn start(config: &CollectorCfg) -> Result<(), anyhow::Error> {
         #[cfg(feature = "bjig")]
         Box::new(BjigFactory::new(config.clone())),
         Box::new(TcpFactory::new(config.clone())),
+        Box::new(GrpcFactory::new(config.clone())),
         #[cfg(feature = "direct4b")]
         Box::new(Direct4bFactory::new(config.clone())),
     ];
