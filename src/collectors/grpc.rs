@@ -220,7 +220,13 @@ mod tests {
     async fn collector_for(broker_host: String) -> KrakenServiceClient<tonic::transport::Channel> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(serve(listener, GrpcCfg { host: broker_host }));
+        tokio::spawn(serve(
+            listener,
+            GrpcCfg {
+                host: broker_host,
+                extra_hosts: Vec::new(),
+            },
+        ));
         KrakenServiceClient::connect(format!("http://{}", addr))
             .await
             .unwrap()
