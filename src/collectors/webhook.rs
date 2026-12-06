@@ -14,8 +14,8 @@ use support::TokioIo;
 
 use crate::config::{CollectorCfg, GrpcCfg};
 
-use super::grpc;
 use super::{Collector, CollectorFactory};
+use crate::broker_client;
 
 type BoxBody = http_body_util::combinators::BoxBody<Bytes, hyper::Error>;
 
@@ -36,7 +36,7 @@ async fn post_webhook(
     let json_bytes = serde_json::to_vec(&body)?;
 
     let grpc_config = grpc_config.lock().await;
-    let sent = grpc::send(
+    let sent = broker_client::send(
         &grpc_config,
         "webhook",
         "application/json",
@@ -116,7 +116,10 @@ impl Collector for Webhook {
         let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
         let webhook_path: Arc<str> = Arc::from(config.path.as_str());
         let listener = TcpListener::bind(&addr).await?;
-        debug!("Webhook server is listening on http://{}{}", addr, webhook_path);
+        debug!(
+            "Webhook server is listening on http://{}{}",
+            addr, webhook_path
+        );
 
         loop {
             let (stream, _) = listener.accept().await?;

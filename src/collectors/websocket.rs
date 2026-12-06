@@ -5,9 +5,9 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 use crate::config::CollectorCfg;
 
-use super::grpc;
 use super::Collector;
 use super::CollectorFactory;
+use crate::broker_client;
 
 #[derive(Debug, Clone)]
 pub struct Websocket {
@@ -87,7 +87,7 @@ async fn handle_connection(
                 debug!("Received text message from {}: {}", addr, text);
 
                 // Send to gRPC server
-                let sent = grpc::send(
+                let sent = broker_client::send(
                     &grpc_config,
                     "websocket",
                     "application/json",
@@ -135,7 +135,7 @@ async fn handle_connection(
                 );
 
                 // Send to gRPC server
-                let sent = grpc::send(
+                let sent = broker_client::send(
                     &grpc_config,
                     "websocket",
                     "application/octet-stream",

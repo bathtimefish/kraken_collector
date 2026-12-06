@@ -4,8 +4,8 @@ use mailparse::{parse_mail, MailHeaderMap, ParsedMail};
 use serde::Serialize;
 use std::sync::Arc;
 
-use super::grpc;
 use super::{Collector, CollectorFactory};
+use crate::broker_client;
 use crate::config::{CollectorCfg, EmailCfg};
 
 // Email payload structure
@@ -267,7 +267,7 @@ async fn process_single_email(
     );
 
     // Send to gRPC
-    match grpc::send(grpc_config, "email", "application/json", "{}", &json_bytes).await {
+    match broker_client::send(grpc_config, "email", "application/json", "{}", &json_bytes).await {
         Ok(_) => {
             debug!("Email successfully processed and sent to broker");
             Ok(())

@@ -60,11 +60,25 @@ pub struct CameraCfg {
     pub name: Option<String>,
     /// JPEG quality of the frames, 1-100 (KRKNC_CAMERA_JPEG_QUALITY, default 85)
     pub jpeg_quality: u8,
+    /// Index of the camera to use (KRKNC_CAMERA_INDEX; on Linux the N of /dev/videoN).
+    /// When not set, the cameras are tried in index order and the first that opens is used.
+    pub index: Option<u32>,
 }
 
+/// Where the broker is: the gRPC server every collector sends to (KRKNC_BROKER_HOST)
 #[derive(Clone, Debug)]
 pub struct GrpcCfg {
     pub host: String,
+}
+
+/// The gRPC collector: where this collector itself listens for gRPC requests
+#[derive(Clone, Debug)]
+pub struct GrpcCollectorCfg {
+    pub enable: bool,
+    /// Address to listen on (KRKNC_GRPC_HOST). Setting it enables the collector.
+    pub host: String,
+    /// Port to listen on (KRKNC_GRPC_PORT, default 50052)
+    pub port: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -270,6 +284,7 @@ pub struct CollectorCfg {
     #[allow(dead_code)]
     pub bjig: BjigCfg,
     pub tcp: TcpCfg,
+    pub grpc_collector: GrpcCollectorCfg,
     #[allow(dead_code)]
     pub direct4b: Direct4bCfg,
 }
@@ -329,7 +344,9 @@ impl Default for CollectorCfg {
             },
             webhook: WebhookCfg {
                 enable: webhook_enable,
-                path: webhook_path(env::var("KRKNC_WEBHOOK_PATH").unwrap_or("/webhook".to_string())),
+                path: webhook_path(
+                    env::var("KRKNC_WEBHOOK_PATH").unwrap_or("/webhook".to_string()),
+                ),
                 port: env::var("KRKNC_WEBHOOK_PORT")
                     .unwrap_or("2792".to_string())
                     .parse::<u16>()
@@ -421,6 +438,10 @@ impl Default for CollectorCfg {
                     .parse::<u8>()
                     .unwrap()
                     .clamp(1, 100),
+                index: env::var("KRKNC_CAMERA_INDEX")
+                    .ok()
+                    .filter(|i| !i.trim().is_empty())
+                    .map(|i| i.trim().parse::<u32>().unwrap()),
             },
             email: EmailCfg::default(),
             bjig: BjigCfg {
@@ -449,6 +470,14 @@ impl Default for CollectorCfg {
                     .unwrap_or("4096".to_string())
                     .parse::<usize>()
                     .unwrap_or(4096),
+            },
+            grpc_collector: GrpcCollectorCfg {
+                enable: env::var("KRKNC_GRPC_HOST").is_ok(),
+                host: env::var("KRKNC_GRPC_HOST").unwrap_or("0.0.0.0".to_string()),
+                port: env::var("KRKNC_GRPC_PORT")
+                    .unwrap_or("50052".to_string())
+                    .parse::<u16>()
+                    .unwrap_or(50052),
             },
             direct4b: Direct4bCfg::default(),
         }

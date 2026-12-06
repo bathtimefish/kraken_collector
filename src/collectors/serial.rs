@@ -1,6 +1,6 @@
-use super::grpc;
 use super::Collector;
 use super::CollectorFactory;
+use crate::broker_client;
 use crate::config::CollectorCfg;
 use serde_json::json;
 use std::io::{self};
@@ -67,7 +67,7 @@ impl Collector for Serial {
                                     device_name: self.config.serial.device_name.clone(),
                                 };
                                 let meta_json = json!(metadata);
-                                let sent = grpc::send(
+                                let sent = broker_client::send(
                                     &self.config.grpc,
                                     "serial",
                                     "application/octet-stream",
