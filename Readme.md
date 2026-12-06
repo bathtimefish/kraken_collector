@@ -117,6 +117,7 @@ kind=collector, provider=webhook, payload={"id":"101", "name":"env-sensor", "tem
 The functionality of the collector is configured through environment variables. Currently, the following environment variables are defined:
 
 - `KRKNC_BROKER_HOST`
+- `KRKNC_BROKER_EXTRA_HOSTS`
 - `KRKNC_WEBHOOK_PATH`
 - `KRKNC_WEBHOOK_PORT`
 - `KRKNC_MQTT_TOPIC`
@@ -165,6 +166,17 @@ Specify the broker’s URL. In most cases, the following setting should be suffi
 ```bash
 KRKNC_BROKER_HOST=http://[::1]:50051
 ```
+
+### KRKNC_BROKER_EXTRA_HOSTS
+More brokers that receive a copy of everything the collector sends, as comma-separated URLs (optional). Use it to run brokers with different jobs side by side, for example one that raises alerts and one that keeps a history:
+```bash
+KRKNC_BROKER_HOST=http://127.0.0.1:50051
+KRKNC_BROKER_EXTRA_HOSTS=http://127.0.0.1:50061
+```
+- `KRKNC_BROKER_HOST` stays the main broker: its answer is the one the collector uses (for example the reply a webhook or gRPC sender gets, or an action sent back to a device).
+- The extra brokers' answers are not used. One that is down or slow neither delays nor fails what is sent to the main broker; a copy it could not take is logged as a warning and not sent again.
+- The main broker and repeated URLs are left out, so no broker is sent the same thing twice.
+- A collector support that keeps its own record of what it has sent may deliver to each broker from that record instead, so that an extra broker catches up after an outage. See the support's documentation.
 
 ## Webhooks
 The Webhook feature is enabled by setting `KRKNC_WEBHOOK_PATH` and `KRKNC_WEBHOOK_PORT`.
