@@ -36,6 +36,7 @@ Krakenの各機能は、私がIoTシステムを開発してきた中で利用�
 - Email（SMTPサーバー）
 - BraveJIG（IoTエッジルーター） - 有償サポート
 - TCP Server（TCPサーバー）
+- gRPC Server（gRPCサーバー）
 
 もしあなたの仕事に他のプロトコルが必要な場合、新しい[collector](https://github.com/bathtimefish/kraken_collector/tree/main/src/collectors)を開発することでKraken Collectorを拡張することができます。
 
@@ -157,6 +158,8 @@ Collectorの機能は環境変数で設定します。現在以下の環境変�
 - `KRKNC_TCP_HOST`
 - `KRKNC_TCP_PORT`
 - `KRKNC_TCP_BUFFER_SIZE`
+- `KRKNC_GRPC_HOST`
+- `KRKNC_GRPC_PORT`
 
 ## for Broker
 ### KRKNC_BROKER_HOST
@@ -417,4 +420,34 @@ KRKNC_TCP_BUFFER_SIZE=4096
 ```bash
 echo "sensor data" | nc 127.0.0.1 9000
 printf '\x00\x01\x02\x03\xFF' | nc 127.0.0.1 9000
+```
+
+## gRPC Server（gRPCサーバー）
+gRPCコレクタはgRPCでデータを受信し、ブローカーに転送します。この機能は `KRKNC_GRPC_HOST` を設定することで利用可能となります。
+
+コレクタはブローカーと同じ `kraken.KrakenService`（`proto/kraken.proto`）を提供します。送信側はブローカーに対するのと同じように、コレクタの `ProcessKrakenRequest` を呼び出します。リクエストはそのままブローカーに転送され、ブローカーのレスポンスが送信側に返されます。そのため、すでにブローカーへ送信しているプログラムは、変更なしでコレクタに向けることができます。
+
+他のコレクタと異なり、`collector_name`・`content_type`・`metadata` は送信側が設定します。ブローカーは `collector_name` で処理を振り分けるため、指定された値のまま転送します。空の場合は `grpc` が使われます。
+
+ブローカーがエラーを返した場合は、同じステータスコードとメッセージが送信側に返されます。ブローカーに接続できない場合、送信側は `UNAVAILABLE` を受け取ります。
+
+**注意:** 他のネットワーク系コレクタと同様に、サーバーは認証なしの平文gRPCです。信頼できないネットワークでは `127.0.0.1` で待ち受けるか、ポートを保護してください。メッセージサイズの上限は4 MiB（gRPCのデフォルト）です。`KRKNC_BROKER_HOST` にコレクタ自身のgRPCポートを指定しないでください。
+
+### KRKNC_GRPC_HOST
+gRPCサーバーがリッスンするホストアドレスを指定します。この変数を設定するとgRPCコレクタが有効になります。
+```bash
+KRKNC_GRPC_HOST=0.0.0.0
+```
+
+### KRKNC_GRPC_PORT
+gRPCサーバーのポート番号を設定します（デフォルト: 50052）。
+```bash
+KRKNC_GRPC_PORT=50052
+```
+
+**[grpcurl](https://github.com/fullstorydev/grpcurl)を使った利用例:**（grpcurlのJSONでは `payload` はbase64）
+```bash
+grpcurl -plaintext -import-path proto -proto kraken.proto \
+  -d '{"collector_name":"my-sensor","content_type":"application/json","metadata":"{}","payload":"eyJ0ZW1wIjoyNS42fQ=="}' \
+  127.0.0.1:50052 kraken.KrakenService/ProcessKrakenRequest
 ```

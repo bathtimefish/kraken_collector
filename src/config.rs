@@ -65,9 +65,20 @@ pub struct CameraCfg {
     pub index: Option<u32>,
 }
 
+/// Where the broker is: the gRPC server every collector sends to (KRKNC_BROKER_HOST)
 #[derive(Clone, Debug)]
 pub struct GrpcCfg {
     pub host: String,
+}
+
+/// The gRPC collector: where this collector itself listens for gRPC requests
+#[derive(Clone, Debug)]
+pub struct GrpcCollectorCfg {
+    pub enable: bool,
+    /// Address to listen on (KRKNC_GRPC_HOST). Setting it enables the collector.
+    pub host: String,
+    /// Port to listen on (KRKNC_GRPC_PORT, default 50052)
+    pub port: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -273,6 +284,7 @@ pub struct CollectorCfg {
     #[allow(dead_code)]
     pub bjig: BjigCfg,
     pub tcp: TcpCfg,
+    pub grpc_collector: GrpcCollectorCfg,
     #[allow(dead_code)]
     pub direct4b: Direct4bCfg,
 }
@@ -458,6 +470,14 @@ impl Default for CollectorCfg {
                     .unwrap_or("4096".to_string())
                     .parse::<usize>()
                     .unwrap_or(4096),
+            },
+            grpc_collector: GrpcCollectorCfg {
+                enable: env::var("KRKNC_GRPC_HOST").is_ok(),
+                host: env::var("KRKNC_GRPC_HOST").unwrap_or("0.0.0.0".to_string()),
+                port: env::var("KRKNC_GRPC_PORT")
+                    .unwrap_or("50052".to_string())
+                    .parse::<u16>()
+                    .unwrap_or(50052),
             },
             direct4b: Direct4bCfg::default(),
         }

@@ -1,6 +1,6 @@
-use super::grpc;
 use super::Collector;
 use super::CollectorFactory;
+use crate::broker_client;
 use crate::config::CollectorCfg;
 use image::codecs::jpeg::JpegEncoder;
 use image::ExtendedColorType;
@@ -226,7 +226,7 @@ impl Collector for CameraCollector {
                             };
                             let meta_json = json!(metadata);
 
-                            let sent = grpc::send(
+                            let sent = broker_client::send(
                                 &self.config.grpc,
                                 "camera",
                                 FRAME_FORMAT,
