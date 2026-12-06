@@ -175,6 +175,8 @@ Specify the port number for the webhook (default: 2792).
 
 ## MQTT
 The MQTT Broker feature is enabled by setting `KRKNC_MQTT_CONFIG_PATH` (and `KRKNC_MQTT_TOPIC`). The listen address of the MQTT Broker is set in the rumqttd configuration file (`listen` under `[v4.1]`, e.g. `0.0.0.0:1883`), not by an environment variable.
+
+**Note:** TLS is not supported. The MQTT Broker is built without TLS, and the collector refuses to start it when the configuration file has TLS settings (`[v4.N.tls]`, `[v5.N.tls]`, `[ws.N.tls]` or `[bridge.transport.tls]`), so that a listener meant for TLS never accepts plaintext. Like the other network collectors, listen on `127.0.0.1` or protect the port when the network is not trusted.
 ### KRKNC_MQTT_TOPIC
 Set the MQTT topic name.
 

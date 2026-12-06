@@ -54,8 +54,13 @@ tokio-tungstenite = "0.28.0"
 tonic = "0.12.2"
 prost = "0.13.2"
 hyper = "1.8.1"
-rumqttd = "0.20.0"
-rumqttc = "0.25.0"
+# Without TLS: rumqttd's `use-rustls` (on by default) pulls rustls 0.22 and
+# rustls-webpki 0.102, which have advisories with no fixed release in those
+# lines, and rumqttd has no release on newer ones yet. The MQTT collector
+# refuses a configuration that asks for TLS (src/collectors/mqtt.rs).
+rumqttd = { version = "0.20.0", default-features = false, features = ["websocket"] }
+# Only for the test-mqtt tool, which connects without TLS
+rumqttc = { version = "0.25.0", default-features = false }
 http = "1.4.0"
 http-body-util = "0.1.3"
 btleplug = "0.11.8"
