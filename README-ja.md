@@ -177,6 +177,8 @@ Webhook URLのパスを設定します。`KRKNC_WEBHOOK_PATH=webhook` の場合�
 Webhookのポート番号を設定します（既定: 2792）。
 ## MQTT
 MQTT Broker機能は `KRKNC_MQTT_CONFIG_PATH`（と `KRKNC_MQTT_TOPIC`）を設定することで利用可能となります。MQTT Brokerの待ち受けアドレスは環境変数ではなく、rumqttdのコンフィグファイル（`[v4.1]` の `listen`、例: `0.0.0.0:1883`）で設定します。
+
+**注意:** TLSには対応していません。MQTT BrokerはTLSなしでビルドされており、コンフィグファイルにTLSの設定（`[v4.N.tls]`・`[v5.N.tls]`・`[ws.N.tls]`・`[bridge.transport.tls]`）があると、コレクタはMQTT Brokerを起動しません（TLSのつもりの待ち受けが平文を受け付けないようにするため）。他のネットワーク系コレクタと同様に、信頼できないネットワークでは `127.0.0.1` で待ち受けるか、ポートを保護してください。
 ### KRKNC_MQTT_TOPIC
 MQTTトピック名を設定します。
 
