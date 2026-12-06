@@ -69,6 +69,22 @@ pub struct CameraCfg {
 #[derive(Clone, Debug)]
 pub struct GrpcCfg {
     pub host: String,
+    /// More brokers that get a copy of everything (KRKNC_BROKER_EXTRA_HOSTS).
+    /// Their answers are not used and their failures do not hold up `host`.
+    pub extra_hosts: Vec<String>,
+}
+
+/// The extra brokers in a `KRKNC_BROKER_EXTRA_HOSTS` value: comma-separated
+/// URLs, blanks ignored, and the main broker and repeats left out so that no
+/// broker is sent the same thing twice.
+pub fn parse_extra_hosts(value: &str, main_host: &str) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for host in value.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+        if host != main_host && !hosts.iter().any(|h| h == host) {
+            hosts.push(host.to_string());
+        }
+    }
+    hosts
 }
 
 /// The gRPC collector: where this collector itself listens for gRPC requests
@@ -339,8 +355,14 @@ impl Default for CollectorCfg {
             tcp_enable = true;
         }
         CollectorCfg {
-            grpc: GrpcCfg {
-                host: env::var("KRKNC_BROKER_HOST").unwrap_or("http://[::1]:50051".to_string()),
+            grpc: {
+                let host =
+                    env::var("KRKNC_BROKER_HOST").unwrap_or("http://[::1]:50051".to_string());
+                let extra_hosts = parse_extra_hosts(
+                    &env::var("KRKNC_BROKER_EXTRA_HOSTS").unwrap_or_default(),
+                    &host,
+                );
+                GrpcCfg { host, extra_hosts }
             },
             webhook: WebhookCfg {
                 enable: webhook_enable,

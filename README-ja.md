@@ -119,6 +119,7 @@ kind=collector, provider=webhook, payload={"id":"101", "name":"env-sensor", "tem
 Collectorの機能は環境変数で設定します。現在以下の環境変数が定義されています
 
 - `KRKNC_BROKER_HOST`
+- `KRKNC_BROKER_EXTRA_HOSTS`
 - `KRKNC_WEBHOOK_PATH`
 - `KRKNC_WEBHOOK_PORT`
 - `KRKNC_MQTT_TOPIC`
@@ -168,6 +169,18 @@ BrokerのURLを指定します。多くの場合次のような設定で良い�
 ```bash
 KRKNC_BROKER_HOST=http://[::1]:50051
 ```
+
+### KRKNC_BROKER_EXTRA_HOSTS
+コレクタが送るものすべての写しを受け取るBrokerを、カンマ区切りのURLで指定します（任意）。役目の違うBrokerを並べるときに使います。例えば、アラートを出すBrokerと履歴を貯めるBroker:
+```bash
+KRKNC_BROKER_HOST=http://127.0.0.1:50051
+KRKNC_BROKER_EXTRA_HOSTS=http://127.0.0.1:50061
+```
+- 主のBrokerは `KRKNC_BROKER_HOST` のままです。コレクタが使う応答はこのBrokerのものです（WebhookやgRPCの送り手への返事、デバイスへ返すアクションなど）。
+- 追加のBrokerの応答は使いません。追加のBrokerが止まっていても遅くても、主のBrokerへの送信は待たされず、失敗にもなりません。受け取られなかった写しは警告としてログに出し、送り直しません。
+- 主のBrokerと重複したURLは除くので、同じBrokerに同じものを2度送ることはありません。
+- 送ったものを自分で記録しているコレクタのサポートは、その記録から各Brokerへ送り、追加のBrokerが止まっていた間の分も後から届けることがあります。各サポートの文書を参照してください。
+
 ## Webhooks
 Webhook機能は `KRKNC_WEBHOOK_PATH` `KRKNC_WEBHOOK_PORT`を設定することで利用可能となります。
 ### KRKNC_WEBHOOK_PATH
