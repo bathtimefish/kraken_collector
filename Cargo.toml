@@ -20,6 +20,10 @@ name = "test-grpc"
 path = "test-tools/grpc_server.rs"
 
 [[bin]]
+name = "test-grpc-sink"
+path = "test-tools/grpc_sink.rs"
+
+[[bin]]
 name = "test-mqtt"
 path = "test-tools/mqtt_client.rs"
 
