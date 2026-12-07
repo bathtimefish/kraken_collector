@@ -68,7 +68,7 @@ impl KrakenService for Sink {
             req.payload.len()
         );
         if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&req.payload) {
-            for key in ["sensor_id", "module_device_id", "image_status", "image_size", "image_crc", "uplink_trigger"] {
+            for key in ["sensor_id", "module_device_id", "image_status", "image_size", "image_crc", "uplink_trigger", "command_id", "type", "status", "message", "tick"] {
                 if let Some(value) = json.get(key) {
                     summary.push_str(&format!(" {}={}", key, value));
                 }
