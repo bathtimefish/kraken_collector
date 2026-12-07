@@ -27,6 +27,13 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+fn unix_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
@@ -81,12 +88,30 @@ impl KrakenService for Sink {
                 }
             }
         }
-        println!("{}", summary);
+        // An action waiting in SINK_ACTION_FILE goes out with the next answer,
+        // whatever the request was, and the file is removed: the way a broker
+        // hands an action to a collector.
+        let action = std::env::var("SINK_ACTION_FILE")
+            .ok()
+            .and_then(|path| {
+                let body = std::fs::read(&path).ok()?;
+                std::fs::remove_file(&path).ok()?;
+                Some(body)
+            })
+            .unwrap_or_default();
+        let is_poll = req.metadata.contains("\"poll\"");
+        if !action.is_empty() {
+            println!("{} unix_ms={} -> action handed over ({} bytes)", summary, unix_ms(), action.len());
+        } else if !is_poll {
+            // A collector asking for actions does so every few seconds; only
+            // the ones that carry something are worth a line.
+            println!("{}", summary);
+        }
         Ok(Response::new(KrakenResponse {
             collector_name: req.collector_name.clone(),
             content_type: String::new(),
             metadata: String::new(),
-            payload: Vec::new(),
+            payload: action,
         }))
     }
 }
