@@ -53,7 +53,7 @@ impl Collector for Serial {
             .open();
         debug!(
             "Connecting to serial device on {} at {} baud:",
-            &port_name, &baud_rate
+            port_name, baud_rate
         );
 
         match port {
@@ -87,7 +87,7 @@ impl Collector for Serial {
                 }
             }
             Err(e) => {
-                error!("Failed to open \"{}\". Error: {}", &port_name, e);
+                error!("Failed to open \"{}\". Error: {}", port_name, e);
                 //::std::process::exit(1);
             }
         }

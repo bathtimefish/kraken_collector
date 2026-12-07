@@ -28,6 +28,8 @@ use tonic::Response;
 
 use crate::config::GrpcCfg;
 
+// The generated code is tonic's; clippy's opinion of it is not ours to act on.
+#[allow(clippy::double_must_use, clippy::result_large_err)]
 pub mod kraken {
     tonic::include_proto!("kraken");
 }
