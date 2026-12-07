@@ -8,15 +8,22 @@
 //! Besides the broker (`KRKNC_BROKER_HOST`), more brokers can be given
 //! (`KRKNC_BROKER_EXTRA_HOSTS`), for example one that keeps a history beside
 //! one that raises alerts. [`send`] answers with the main broker's response,
-//! as before, and hands each extra broker a copy on the side: their answers
-//! are not used, and one that is down or slow neither delays nor fails the
-//! send. A copy that fails is logged and not sent again; a collector that
-//! keeps its own record of what it has sent can deliver to each broker itself
-//! with [`send_to`] instead.
+//! as before, and once the main broker has taken a request it is queued for
+//! each extra broker (see [`Extra`]): their answers are not used, and one that
+//! is down or slow neither delays nor fails the send. A copy that fails is
+//! logged and not sent again; a collector that keeps its own record of what it
+//! has sent can deliver to each broker itself with [`send_to`] instead.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use http::Uri;
 use kraken::kraken_service_client::KrakenServiceClient;
 use kraken::{KrakenRequest, KrakenResponse};
+use tokio::sync::mpsc;
+use tonic::transport::{Channel, Endpoint};
 use tonic::Response;
 
 use crate::config::GrpcCfg;
@@ -27,8 +34,13 @@ pub mod kraken {
 
 type SendError = Box<dyn std::error::Error + Send + Sync>;
 
-/// Send to the main broker and answer with its response; copy to the extra
-/// brokers on the side.
+/// Send to the main broker and answer with its response; once it has taken
+/// the request, queue a copy for each extra broker.
+///
+/// Copies follow the main broker's answer rather than go out beside it: a
+/// sender told the send failed may send again (a gRPC client retries on
+/// `UNAVAILABLE`), and an extra broker would then keep the same thing twice.
+/// While the main broker is down, the extra brokers are sent nothing either.
 pub async fn send(
     config: &GrpcCfg,
     collector_name: &str,
@@ -42,16 +54,155 @@ pub async fn send(
         metadata: metadata.to_string(),
         payload: payload.to_vec(),
     };
+    if config.extra_hosts.is_empty() {
+        return send_request(&config.host, request).await;
+    }
+    let response = send_request(&config.host, request.clone()).await?;
     for host in &config.extra_hosts {
-        let host = host.clone();
-        let request = request.clone();
-        tokio::spawn(async move {
-            if let Err(e) = send_request(&host, request).await {
-                warn!("Failed to send a copy to the extra broker {}: {}", host, e);
+        Extra::of(host).queue(request.clone());
+    }
+    Ok(response)
+}
+
+/// How many copies may wait for one extra broker. More are dropped (and
+/// counted): a broker that is down must not fill the collector's memory.
+const EXTRA_QUEUE: usize = 1024;
+/// How long connecting to an extra broker may take.
+const EXTRA_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long an extra broker may take to answer one copy.
+const EXTRA_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// At most one warning per extra broker in this long, while it fails.
+const EXTRA_REPORT_EVERY: Duration = Duration::from_secs(60);
+
+/// The copies on their way to one extra broker.
+///
+/// One queue and one sender per broker, on a thread of its own: the copies
+/// arrive in the order they were sent, a broker that is down or slow costs at
+/// most [`EXTRA_QUEUE`] waiting copies and one connection, and the sender does
+/// not depend on the caller's runtime (the text-file collector sends from a
+/// runtime that ends with each send).
+struct Extra {
+    queue: mpsc::Sender<KrakenRequest>,
+    /// Copies dropped because the queue was full; the sender reports them.
+    dropped: Arc<AtomicU64>,
+}
+
+impl Extra {
+    /// The queue of this broker, started on first use.
+    fn of(host: &str) -> Arc<Extra> {
+        static EXTRAS: OnceLock<Mutex<HashMap<String, Arc<Extra>>>> = OnceLock::new();
+        let mut extras = EXTRAS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        extras
+            .entry(host.to_string())
+            .or_insert_with(|| Arc::new(Extra::start(host.to_string(), EXTRA_QUEUE)))
+            .clone()
+    }
+
+    fn start(host: String, capacity: usize) -> Extra {
+        let (queue, received) = mpsc::channel(capacity);
+        let dropped = Arc::new(AtomicU64::new(0));
+        let counted = dropped.clone();
+        let name = format!("extra-broker {}", host);
+        let started = std::thread::Builder::new().name(name).spawn(move || {
+            match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(deliver_copies(host, received, counted)),
+                Err(e) => error!("Cannot run the sender for the extra broker {}: {}", host, e),
             }
         });
+        if let Err(e) = started {
+            error!("Cannot start the sender for an extra broker: {}", e);
+        }
+        Extra { queue, dropped }
     }
-    send_request(&config.host, request).await
+
+    /// Queue a copy. False when it was dropped (the queue is full, or the
+    /// sender is gone).
+    fn queue(&self, request: KrakenRequest) -> bool {
+        let queued = self.queue.try_send(request).is_ok();
+        if !queued {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        queued
+    }
+}
+
+/// Send the queued copies to one extra broker, in order, over one connection
+/// that is made again when it fails.
+async fn deliver_copies(
+    host: String,
+    mut received: mpsc::Receiver<KrakenRequest>,
+    dropped: Arc<AtomicU64>,
+) {
+    let mut client: Option<KrakenServiceClient<Channel>> = None;
+    let mut failed: u64 = 0;
+    let mut lost: u64 = 0;
+    let mut last_report: Option<Instant> = None;
+    while let Some(request) = received.recv().await {
+        let result = match client.as_mut() {
+            Some(c) => c
+                .process_kraken_request(tonic::Request::new(request))
+                .await
+                .map_err(SendError::from),
+            None => match connect_extra(&host).await {
+                Ok(mut c) => {
+                    let result = c
+                        .process_kraken_request(tonic::Request::new(request))
+                        .await
+                        .map_err(SendError::from);
+                    client = Some(c);
+                    result
+                }
+                Err(e) => Err(e),
+            },
+        };
+        lost += dropped.swap(0, Ordering::Relaxed);
+        let report_due = last_report.is_none_or(|at| at.elapsed() >= EXTRA_REPORT_EVERY);
+        match result {
+            Ok(_) if failed > 0 => {
+                info!(
+                    "The extra broker {} takes copies again ({} failed and {} dropped meanwhile)",
+                    host, failed, lost
+                );
+                (failed, lost, last_report) = (0, 0, None);
+            }
+            Ok(_) if lost > 0 && report_due => {
+                warn!(
+                    "{} copies for the extra broker {} were dropped: {} were already waiting",
+                    lost, host, EXTRA_QUEUE
+                );
+                lost = 0;
+                last_report = Some(Instant::now());
+            }
+            Ok(_) => {}
+            Err(e) => {
+                client = None;
+                failed += 1;
+                if report_due {
+                    warn!(
+                        "Failed to send a copy to the extra broker {}: {} ({} failed and {} dropped so far; \
+                         copies are not sent again)",
+                        host, e, failed, lost
+                    );
+                    last_report = Some(Instant::now());
+                }
+            }
+        }
+    }
+}
+
+async fn connect_extra(host: &str) -> Result<KrakenServiceClient<Channel>, SendError> {
+    let channel = Endpoint::from_shared(host.to_string())?
+        .connect_timeout(EXTRA_CONNECT_TIMEOUT)
+        .timeout(EXTRA_REQUEST_TIMEOUT)
+        .connect()
+        .await?;
+    Ok(KrakenServiceClient::new(channel))
 }
 
 /// Send to one broker only, and answer with its response.
@@ -143,12 +294,11 @@ mod tests {
         (format!("http://{}", addr), received)
     }
 
-    /// A URL nothing listens on.
+    /// A URL nothing can listen on: port 0 is never a listening port, so a
+    /// connection is always refused (a port freed by another test could be
+    /// taken again while the tests run side by side).
     async fn nobody() -> String {
-        let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let host = format!("http://{}", unused.local_addr().unwrap());
-        drop(unused);
-        host
+        "http://127.0.0.1:0".to_string()
     }
 
     async fn wait_for(received: &Arc<Mutex<Vec<KrakenRequest>>>, count: usize) {
@@ -204,8 +354,10 @@ mod tests {
         assert_eq!(main_received.lock().unwrap().len(), 1);
     }
 
+    /// A sender told the send failed may send again: had the extra broker
+    /// been given a copy, it would keep the same thing twice.
     #[tokio::test]
-    async fn a_main_broker_that_is_down_fails_the_send_and_the_extra_still_gets_a_copy() {
+    async fn a_main_broker_that_is_down_fails_the_send_and_no_copy_goes_out() {
         let (history, history_received) = broker("history").await;
         let config = GrpcCfg {
             host: nobody().await,
@@ -215,7 +367,80 @@ mod tests {
         assert!(send(&config, "tcp", "text/plain", "{}", b"x")
             .await
             .is_err());
-        wait_for(&history_received, 1).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(history_received.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn copies_arrive_in_the_order_they_were_sent() {
+        let (main, _) = broker("main").await;
+        let (history, history_received) = broker("history").await;
+        let config = GrpcCfg {
+            host: main,
+            extra_hosts: vec![history],
+        };
+        for i in 0..50u8 {
+            send(&config, "serial", "text/plain", "{}", &[i])
+                .await
+                .unwrap();
+        }
+        wait_for(&history_received, 50).await;
+        let order: Vec<u8> = history_received
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.payload[0])
+            .collect();
+        assert_eq!(order, (0..50).collect::<Vec<u8>>());
+    }
+
+    /// The text-file collector sends from a runtime that is dropped as soon
+    /// as the send returns: the copy must still go out.
+    #[test]
+    fn a_copy_outlives_the_runtime_it_was_sent_from() {
+        let setup = tokio::runtime::Runtime::new().unwrap();
+        let ((main, _), (history, history_received)) =
+            setup.block_on(async { (broker("main").await, broker("history").await) });
+        let config = GrpcCfg {
+            host: main,
+            extra_hosts: vec![history],
+        };
+        std::thread::spawn(move || {
+            let short = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            short
+                .block_on(send(&config, "textfile", "text/plain", "{}", b"file"))
+                .unwrap();
+        })
+        .join()
+        .unwrap();
+        setup.block_on(wait_for(&history_received, 1));
+    }
+
+    /// A broker that never answers holds up its own queue only, and the queue
+    /// does not grow past its size.
+    #[tokio::test]
+    async fn a_broker_that_never_answers_costs_a_full_queue_and_no_more() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", silent.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = silent.accept().await {
+                held.push(socket);
+            }
+        });
+        let extra = Extra::start(host, 2);
+        let request = KrakenRequest {
+            collector_name: "camera".into(),
+            content_type: "image/jpeg".into(),
+            metadata: "{}".into(),
+            payload: vec![0; 1024],
+        };
+        let queued = (0..10).filter(|_| extra.queue(request.clone())).count();
+        assert!(queued <= 3, "queued {queued}");
+        assert!(extra.dropped.load(Ordering::Relaxed) >= 7);
     }
 
     #[tokio::test]
@@ -243,6 +468,36 @@ mod tests {
         assert!(send(&config, "tcp", "text/plain", "{}", b"x")
             .await
             .is_err());
+    }
+
+    #[test]
+    fn the_same_broker_written_another_way_is_left_out_too() {
+        let main = "http://[::1]:50051";
+        assert_eq!(
+            parse_extra_hosts(
+                "http://localhost:50051/, HTTP://127.0.0.1:50051, http://LOCALHOST:50061, http://localhost:50061/",
+                main
+            ),
+            ["http://LOCALHOST:50061"]
+        );
+        assert_eq!(
+            parse_extra_hosts(
+                "http://history.local:80, http://history.local",
+                "http://a:1"
+            ),
+            ["http://history.local:80"]
+        );
+    }
+
+    #[test]
+    fn urls_that_cannot_be_used_are_left_out_when_read() {
+        assert_eq!(
+            parse_extra_hosts(
+                "127.0.0.1:50061, not a url, http://10.0.0.2:50061",
+                "http://[::1]:50051"
+            ),
+            ["http://10.0.0.2:50061"]
+        );
     }
 
     #[test]

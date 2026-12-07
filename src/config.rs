@@ -76,15 +76,47 @@ pub struct GrpcCfg {
 
 /// The extra brokers in a `KRKNC_BROKER_EXTRA_HOSTS` value: comma-separated
 /// URLs, blanks ignored, and the main broker and repeats left out so that no
-/// broker is sent the same thing twice.
+/// broker is sent the same thing twice -- also when it is written another way
+/// (see [`broker_key`]). A URL that cannot be used is reported once, here,
+/// and left out.
 pub fn parse_extra_hosts(value: &str, main_host: &str) -> Vec<String> {
-    let mut hosts: Vec<String> = Vec::new();
+    let main = broker_key(main_host);
+    let mut seen = Vec::new();
+    let mut hosts = Vec::new();
     for host in value.split(',').map(str::trim).filter(|h| !h.is_empty()) {
-        if host != main_host && !hosts.iter().any(|h| h == host) {
+        let Some(key) = broker_key(host) else {
+            error!(
+                "KRKNC_BROKER_EXTRA_HOSTS: `{}` is not a broker URL such as http://127.0.0.1:50061; it is left out",
+                host
+            );
+            continue;
+        };
+        if main.as_ref() != Some(&key) && !seen.contains(&key) {
+            seen.push(key);
             hosts.push(host.to_string());
         }
     }
     hosts
+}
+
+/// What tells two broker URLs apart: the scheme, the host and the port. The
+/// case, a default port, a path and which name the loopback goes by
+/// (`localhost`, `127.0.0.1`, `[::1]`) are not counted. `None` when the URL
+/// has no scheme or no host.
+pub fn broker_key(url: &str) -> Option<(String, String, u16)> {
+    let uri = url.parse::<http::Uri>().ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let host = uri.host()?.to_ascii_lowercase();
+    let port = uri.port_u16().or(match scheme.as_str() {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    })?;
+    let host = match host.as_str() {
+        "localhost" | "127.0.0.1" | "[::1]" | "::1" => "loopback".to_string(),
+        _ => host,
+    };
+    Some((scheme, host, port))
 }
 
 /// The gRPC collector: where this collector itself listens for gRPC requests
@@ -358,6 +390,13 @@ impl Default for CollectorCfg {
             grpc: {
                 let host =
                     env::var("KRKNC_BROKER_HOST").unwrap_or("http://[::1]:50051".to_string());
+                if broker_key(&host).is_none() {
+                    error!(
+                        "KRKNC_BROKER_HOST: `{}` is not a broker URL such as http://127.0.0.1:50051; \
+                         nothing can be sent",
+                        host
+                    );
+                }
                 let extra_hosts = parse_extra_hosts(
                     &env::var("KRKNC_BROKER_EXTRA_HOSTS").unwrap_or_default(),
                     &host,
