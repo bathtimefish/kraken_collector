@@ -174,8 +174,9 @@ KRKNC_BROKER_HOST=http://127.0.0.1:50051
 KRKNC_BROKER_EXTRA_HOSTS=http://127.0.0.1:50061
 ```
 - `KRKNC_BROKER_HOST` stays the main broker: its answer is the one the collector uses (for example the reply a webhook or gRPC sender gets, or an action sent back to a device).
-- The extra brokers' answers are not used. One that is down or slow neither delays nor fails what is sent to the main broker; a copy it could not take is logged as a warning and not sent again.
-- The main broker and repeated URLs are left out, so no broker is sent the same thing twice.
+- An extra broker is sent a copy once the main broker has taken it. While the main broker is down, the extra brokers are sent nothing either: a sender told the send failed may send again, and an extra broker would then keep the same thing twice.
+- The extra brokers' answers are not used. One that is down or slow neither delays nor fails what is sent to the main broker. Each extra broker has its own queue of up to 1024 copies, sent in order over one connection (5 s to connect, 30 s to answer); copies beyond that are dropped. A copy it could not take is not sent again; failures and drops are logged as a warning at most once a minute.
+- The main broker and repeated URLs are left out, so no broker is sent the same thing twice. URLs that differ only in case, a default port, a trailing `/`, or the loopback name (`localhost`, `127.0.0.1`, `[::1]`) count as the same broker. A URL without a scheme and a host (e.g. `127.0.0.1:50061`) is reported at startup and left out.
 - A collector support that keeps its own record of what it has sent may deliver to each broker from that record instead, so that an extra broker catches up after an outage. See the support's documentation.
 
 ## Webhooks
