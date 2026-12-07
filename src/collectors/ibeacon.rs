@@ -64,7 +64,7 @@ impl Collector for Ibeacon {
         let grpc_config = self.config.grpc.clone();
         debug!(
             "Using allowed uuid list: {}",
-            &self.config.ibeacon.allowed_uuid_filter_path
+            self.config.ibeacon.allowed_uuid_filter_path
         );
         let config = match load_config(&self.config.ibeacon.allowed_uuid_filter_path) {
             Ok(config) => config,

@@ -178,14 +178,14 @@ fn clean_directory(folder_path: &Path, strategy: CleanupStrategy) -> Result<()> 
                 if path.is_file() && !is_hidden(&path)? {
                     std::fs::remove_file(&path)
                         .with_context(|| format!("Failed to remove file: {}", path.display()))?;
-                    debug!("Deleted file: {:?}", &path);
+                    debug!("Deleted file: {:?}", path);
                 }
             }
             AllFolders => {
                 if path.is_dir() {
                     std::fs::remove_dir_all(&path)
                         .with_context(|| format!("Failed to remove folder: {}", path.display()))?;
-                    debug!("Deleted folder: {:?}", &path);
+                    debug!("Deleted folder: {:?}", path);
                 }
             }
             AllExcept(_) => {
@@ -201,9 +201,9 @@ fn clean_directory(folder_path: &Path, strategy: CleanupStrategy) -> Result<()> 
                         std::fs::remove_file(&path).with_context(|| {
                             format!("Failed to remove file: {}", path.display())
                         })?;
-                        debug!("Deleted file: {:?}", &path);
+                        debug!("Deleted file: {:?}", path);
                     } else {
-                        debug!("Kept file: {:?}", &path);
+                        debug!("Kept file: {:?}", path);
                     }
                 }
             }
@@ -211,11 +211,11 @@ fn clean_directory(folder_path: &Path, strategy: CleanupStrategy) -> Result<()> 
                 if path.is_file() && !is_hidden(&path)? {
                     std::fs::remove_file(&path)
                         .with_context(|| format!("Failed to remove file: {}", path.display()))?;
-                    debug!("Deleted file: {:?}", &path);
+                    debug!("Deleted file: {:?}", path);
                 } else if path.is_dir() {
                     std::fs::remove_dir_all(&path)
                         .with_context(|| format!("Failed to remove folder: {}", path.display()))?;
-                    debug!("Deleted folder: {:?}", &path);
+                    debug!("Deleted folder: {:?}", path);
                 }
             }
         }
@@ -378,15 +378,13 @@ fn monitor_by_dir_event(config: &TfcConfig) -> Result<()> {
                                     }
                                 }
                             }
-                            CreateKind::Folder => {
-                                if config.cleanup_options.remove_all_folders {
-                                    debug!("Remove all folders in {:?}", config.monitor_dir_path);
-                                    if let Err(e) = clean_directory(
-                                        &config.monitor_dir_path,
-                                        CleanupStrategy::AllFolders,
-                                    ) {
-                                        error!("Failed to clean folders: {}", e);
-                                    }
+                            CreateKind::Folder if config.cleanup_options.remove_all_folders => {
+                                debug!("Remove all folders in {:?}", config.monitor_dir_path);
+                                if let Err(e) = clean_directory(
+                                    &config.monitor_dir_path,
+                                    CleanupStrategy::AllFolders,
+                                ) {
+                                    error!("Failed to clean folders: {}", e);
                                 }
                             }
                             _ => {}
