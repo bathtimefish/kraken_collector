@@ -493,7 +493,7 @@ mod tests {
     fn urls_that_cannot_be_used_are_left_out_when_read() {
         assert_eq!(
             parse_extra_hosts(
-                "127.0.0.1:50061, not a url, http://10.0.0.2:50061",
+                "127.0.0.1:50061, not a url, http://:50061, http://hist:5006x, http://10.0.0.2:50061",
                 "http://[::1]:50051"
             ),
             ["http://10.0.0.2:50061"]

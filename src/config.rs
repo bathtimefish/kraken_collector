@@ -102,11 +102,23 @@ pub fn parse_extra_hosts(value: &str, main_host: &str) -> Vec<String> {
 /// What tells two broker URLs apart: the scheme, the host and the port. The
 /// case, a default port, a path and which name the loopback goes by
 /// (`localhost`, `127.0.0.1`, `[::1]`) are not counted. `None` when the URL
-/// has no scheme or no host.
+/// has no scheme, no host, or a port that is not a number.
 pub fn broker_key(url: &str) -> Option<(String, String, u16)> {
     let uri = url.parse::<http::Uri>().ok()?;
     let scheme = uri.scheme_str()?.to_ascii_lowercase();
-    let host = uri.host()?.to_ascii_lowercase();
+    let host = uri.host().filter(|h| !h.is_empty())?.to_ascii_lowercase();
+    // a port that is written must be a number (`http://h:5006x` is no port 80:
+    // `Uri` reads it as no port at all)
+    let authority = uri.authority()?.as_str();
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    if let Some((_, port)) = host_port
+        .rsplit_once(':')
+        .filter(|_| !host_port.ends_with(']'))
+    {
+        if !port.is_empty() && port.parse::<u16>().is_err() {
+            return None;
+        }
+    }
     let port = uri.port_u16().or(match scheme.as_str() {
         "http" => Some(80),
         "https" => Some(443),
