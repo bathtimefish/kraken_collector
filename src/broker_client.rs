@@ -15,7 +15,7 @@
 //! has sent can deliver to each broker itself with [`send_to`] instead.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -67,6 +67,10 @@ pub async fn send(
 /// How many copies may wait for one extra broker. More are dropped (and
 /// counted): a broker that is down must not fill the collector's memory.
 const EXTRA_QUEUE: usize = 1024;
+/// How many bytes of copies may wait for one extra broker, the one being
+/// sent included. The count alone does not bound memory: a camera frame or a
+/// direct4b batch is thousands of times a sensor reading.
+const EXTRA_QUEUE_BYTES: usize = 64 * 1024 * 1024;
 /// How long connecting to an extra broker may take.
 const EXTRA_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long an extra broker may take to answer one copy.
@@ -78,13 +82,17 @@ const EXTRA_REPORT_EVERY: Duration = Duration::from_secs(60);
 ///
 /// One queue and one sender per broker, on a thread of its own: the copies
 /// arrive in the order they were sent, a broker that is down or slow costs at
-/// most [`EXTRA_QUEUE`] waiting copies and one connection, and the sender does
+/// most [`EXTRA_QUEUE`] waiting copies or [`EXTRA_QUEUE_BYTES`] of them, whichever
+/// comes first, and one connection, and the sender does
 /// not depend on the caller's runtime (the text-file collector sends from a
 /// runtime that ends with each send).
 struct Extra {
     queue: mpsc::Sender<KrakenRequest>,
     /// Copies dropped because the queue was full; the sender reports them.
     dropped: Arc<AtomicU64>,
+    /// Bytes of the copies queued and not yet sent
+    waiting: Arc<AtomicUsize>,
+    max_bytes: usize,
 }
 
 impl Extra {
@@ -97,39 +105,63 @@ impl Extra {
             .unwrap_or_else(|e| e.into_inner());
         extras
             .entry(host.to_string())
-            .or_insert_with(|| Arc::new(Extra::start(host.to_string(), EXTRA_QUEUE)))
+            .or_insert_with(|| {
+                Arc::new(Extra::start(
+                    host.to_string(),
+                    EXTRA_QUEUE,
+                    EXTRA_QUEUE_BYTES,
+                ))
+            })
             .clone()
     }
 
-    fn start(host: String, capacity: usize) -> Extra {
+    fn start(host: String, capacity: usize, max_bytes: usize) -> Extra {
         let (queue, received) = mpsc::channel(capacity);
         let dropped = Arc::new(AtomicU64::new(0));
         let counted = dropped.clone();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let sent = waiting.clone();
         let name = format!("extra-broker {}", host);
         let started = std::thread::Builder::new().name(name).spawn(move || {
             match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
-                Ok(runtime) => runtime.block_on(deliver_copies(host, received, counted)),
+                Ok(runtime) => runtime.block_on(deliver_copies(host, received, counted, sent)),
                 Err(e) => error!("Cannot run the sender for the extra broker {}: {}", host, e),
             }
         });
         if let Err(e) = started {
             error!("Cannot start the sender for an extra broker: {}", e);
         }
-        Extra { queue, dropped }
+        Extra {
+            queue,
+            dropped,
+            waiting,
+            max_bytes,
+        }
     }
 
-    /// Queue a copy. False when it was dropped (the queue is full, or the
-    /// sender is gone).
+    /// Queue a copy. False when it was dropped (the queue holds as many
+    /// copies or bytes as it may, or the sender is gone).
     fn queue(&self, request: KrakenRequest) -> bool {
-        let queued = self.queue.try_send(request).is_ok();
+        let size = copy_size(&request);
+        let before = self.waiting.fetch_add(size, Ordering::Relaxed);
+        let queued = before + size <= self.max_bytes && self.queue.try_send(request).is_ok();
         if !queued {
+            self.waiting.fetch_sub(size, Ordering::Relaxed);
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
         queued
     }
+}
+
+/// What a copy holds in memory, near enough
+fn copy_size(request: &KrakenRequest) -> usize {
+    request.collector_name.len()
+        + request.content_type.len()
+        + request.metadata.len()
+        + request.payload.len()
 }
 
 /// Send the queued copies to one extra broker, in order, over one connection
@@ -138,12 +170,15 @@ async fn deliver_copies(
     host: String,
     mut received: mpsc::Receiver<KrakenRequest>,
     dropped: Arc<AtomicU64>,
+    waiting: Arc<AtomicUsize>,
 ) {
     let mut client: Option<KrakenServiceClient<Channel>> = None;
     let mut failed: u64 = 0;
     let mut lost: u64 = 0;
     let mut last_report: Option<Instant> = None;
     while let Some(request) = received.recv().await {
+        // Counted as waiting until the send is over: it is in memory until then
+        let size = copy_size(&request);
         let result = match client.as_mut() {
             Some(c) => c
                 .process_kraken_request(tonic::Request::new(request))
@@ -161,6 +196,7 @@ async fn deliver_copies(
                 Err(e) => Err(e),
             },
         };
+        waiting.fetch_sub(size, Ordering::Relaxed);
         lost += dropped.swap(0, Ordering::Relaxed);
         let report_due = last_report.is_none_or(|at| at.elapsed() >= EXTRA_REPORT_EVERY);
         match result {
@@ -173,8 +209,11 @@ async fn deliver_copies(
             }
             Ok(_) if lost > 0 && report_due => {
                 warn!(
-                    "{} copies for the extra broker {} were dropped: {} were already waiting",
-                    lost, host, EXTRA_QUEUE
+                    "{} copies for the extra broker {} were dropped: the queue was full ({} copies or {} MiB)",
+                    lost,
+                    host,
+                    EXTRA_QUEUE,
+                    EXTRA_QUEUE_BYTES / (1024 * 1024)
                 );
                 lost = 0;
                 last_report = Some(Instant::now());
@@ -431,7 +470,7 @@ mod tests {
                 held.push(socket);
             }
         });
-        let extra = Extra::start(host, 2);
+        let extra = Extra::start(host, 2, usize::MAX);
         let request = KrakenRequest {
             collector_name: "camera".into(),
             content_type: "image/jpeg".into(),
@@ -441,6 +480,38 @@ mod tests {
         let queued = (0..10).filter(|_| extra.queue(request.clone())).count();
         assert!(queued <= 3, "queued {queued}");
         assert!(extra.dropped.load(Ordering::Relaxed) >= 7);
+    }
+
+    /// Large copies stop at the byte limit, before the count does, and one
+    /// copy larger than the whole limit is dropped rather than queued.
+    #[tokio::test]
+    async fn large_copies_stop_at_the_byte_limit() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", silent.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = silent.accept().await {
+                held.push(socket);
+            }
+        });
+        let extra = Extra::start(host, 1024, 3000);
+        let frame = KrakenRequest {
+            collector_name: "camera".into(),
+            content_type: "image/jpeg".into(),
+            metadata: "{}".into(),
+            payload: vec![0; 1000],
+        };
+        let queued = (0..10).filter(|_| extra.queue(frame.clone())).count();
+        assert_eq!(queued, 2, "two copies of about 1 KB fit in 3000 bytes");
+        assert_eq!(extra.dropped.load(Ordering::Relaxed), 8);
+        assert!(extra.waiting.load(Ordering::Relaxed) <= 3000);
+
+        let huge = KrakenRequest {
+            payload: vec![0; 4000],
+            ..frame
+        };
+        assert!(!extra.queue(huge));
+        assert!(extra.waiting.load(Ordering::Relaxed) <= 3000);
     }
 
     #[tokio::test]
