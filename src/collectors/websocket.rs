@@ -49,7 +49,7 @@ impl Collector for Websocket {
         let listener = TcpListener::bind(&ws_config.host).await?;
         debug!(
             "WebSocket server started, listening on ws://{}",
-            &ws_config.host
+            ws_config.host
         );
 
         while let Ok((stream, addr)) = listener.accept().await {
